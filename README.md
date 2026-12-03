@@ -6,3 +6,8 @@ Repo for training RL Algorithms on Humanoid models with different DOFs
 git clone https://github.com/virajawate/Humanoid_RL.git
 cd Humanoid_RL
 ```
+
+Run the humanoid on pybullet
+```sh
+python3 ./scripts/pybullet_g1.py
+```
