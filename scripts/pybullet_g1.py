@@ -42,7 +42,7 @@ def main() -> None:
             G1_URDF,
             INIT_POSE,
             pb.getQuaternionFromEuler(INIT_ORIENTATION),
-            useFixedBase=False,
+            useFixedBase=True,
             flags=pb.URDF_USE_INERTIA_FROM_FILE | pb.URDF_USE_SELF_COLLISION,
             physicsClientId=physics_client,
         )
