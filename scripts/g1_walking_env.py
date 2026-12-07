@@ -75,7 +75,21 @@ class G1WalkingEnv(Env):
         )
 
     def _get_observation(self):
-        pass
+        position, orientation = pb.getBasePositionAndOrientation(
+            self.robot_id, physicsClientId = self.client
+        )
+        roll, pitch, yaw = pb.getEulerFromQuaterian(orientation)
+        linear_vel, angular_vel = pb.getBaseVelocity(self.robot_id, physicsClientId=self.client)
+        joint_states = pb.getJointStates(self.robot_id, self.joint_ids, physicsClientId=self.client)
+        joint_positions = [state[0] for state in joint_states]
+        joint_velocities = [state[1] for state in joint_states]
+        return np.asarray(
+            [
+                position[2], roll, pitch, yaw,
+                *linear_vel, *angular_vel, *joint_positions, *joint_velocities,
+                self.target_speed,
+            ], dtype=np.float32
+        )
 
     def reset(self):
         pass
