@@ -92,7 +92,17 @@ class G1WalkingEnv(Env):
         )
 
     def reset(self):
-        pass
+        super().__init__()
+        self._load_scene()
+        for joint_id in self.joint_ids:
+            pb.resetJointState(
+                self.robot_id, 
+                joint_id,
+                targetValue=0.0,
+                physicsClientId=self.client
+            )
+        self.step_count = 0
+        return self._get_observation(), {}
 
     def step(self):
         pass
