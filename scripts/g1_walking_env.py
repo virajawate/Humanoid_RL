@@ -145,4 +145,5 @@ class G1WalkingEnv(Env):
         return observation, float(reward), terminated, truncated, info
 
     def close(self):
-        pass
+        if pb.isConnected(self.client):
+            pb.disconnect(physicsClientId=self.robot_id)
