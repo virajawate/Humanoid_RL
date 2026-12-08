@@ -147,3 +147,25 @@ class G1WalkingEnv(Env):
     def close(self):
         if pb.isConnected(self.client):
             pb.disconnect(physicsClientId=self.robot_id)
+
+def main():
+    env = G1WalkingEnv()
+    model_path = ROOT / "models" / "g1_ppo"
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        model = PPO(
+            "MlpPolicy",
+            env,
+            verbose=1,
+            n_steps=2048,
+            batch_size=256,
+            tensorboard_log=str(model_path)
+        )
+        model.learn(total_timesteps=1_000_000)
+        model.save(str(model_path))
+    finally:
+        env.close()
+
+if __name__=="__main__":
+    main()
