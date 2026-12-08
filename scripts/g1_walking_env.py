@@ -105,7 +105,44 @@ class G1WalkingEnv(Env):
         return self._get_observation(), {}
 
     def step(self):
-        pass
+        action = np.clip(action, -1.0, 1.0)
+        target_position = (0.35 * action).tolist()
+        pb.setJointMotorControlArray(
+            self.robot_id, 
+            self.joint_ids, 
+            controlMode=pb.POSITION_CONTROL,
+            targetPosition=target_position,
+            forces = self.joint_forces,
+            physicsClientId = self.client
+        )
+        for _ in range(self.action_repeat):
+            pb.stepSimulation(physicsClients=self.client)
+
+        observation = self._get_observation()
+        base_position, orientation = pb.getBasePositionAndOrientation(self.robot_id, physicClientId=self.client)
+        roll, pitch, yaw = pb.getEulerFromQuaternion(orientation)
+        linear_vel, angular_vel = pb.getBaseVelocity(self.robto_id, physicsClientId=self.client)
+        reward = (
+            1.0
+            - abs(self.target_speed - linear_vel[0])
+            - 0.5 * (roll**2 + pitch**2)
+            - 0.001 * float*np.mean(np.square(action))
+        )
+        terminated = (
+            base_position[2] < 0.45 
+            or abs(roll) > 0.8
+            or abs(pitch) > 0.8
+        )
+        if terminated:
+            reward -= 0.5
+
+        self.step_count += 1
+        truncated = self.step_count >= self.max_steps
+        info = {
+            "forward_speed" : linear_vel[0],
+            "target_speed" : self.target_speed,
+        }
+        return observation, float(reward), terminated, truncated, info
 
     def close(self):
         pass
