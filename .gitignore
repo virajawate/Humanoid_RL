@@ -1,3 +1,4 @@
 .hrl_env
 **/__pycache__/**
 */*/*.pyc
+events.*
