@@ -27,13 +27,14 @@ class G1WalkingEnv(Env):
             
             # If no DISPLAY is set, we're in a headless environment
             if not os.environ.get('DISPLAY'):
-                print("⚠️  GUI mode requested but running in headless environment.")
-                print("   No X server/display detected (DISPLAY not set).")
-                print("   Falling back to DIRECT (headless) mode.\n")
-                print("   To use GUI visualization:")
-                print("   • Run the script locally on your machine with a display")
-                print("   • Or use SSH X11 forwarding: ssh -X user@server\n")
+                print("GUI mode requested but running in headless environment.")
+                print("No X server/display detected (DISPLAY not set).")
+                print("Falling back to DIRECT (headless) mode.\n")
+                print("To use GUI visualization:")
+                print("• Run the script locally on your machine with a display")
+                print("• Or use SSH X11 forwarding: ssh -X user@server\n")
                 self.render_mode = "direct"
+                print("Rendering the Win")
                 connection_mode = pb.DIRECT
             else:
                 connection_mode = pb.GUI
@@ -84,6 +85,9 @@ class G1WalkingEnv(Env):
         )
 
     def _load_scene(self):
+        print("--"*70)
+        print("Loading Scene")
+        print("--"*70)
         pb.resetSimulation(physicsClientId = self.client)
         pb.setGravity(0.0, 0.0, -9.81, physicsClientId = self.client)
         pb.setTimeStep(1.0/240.0, physicsClientId = self.client)
@@ -133,6 +137,9 @@ class G1WalkingEnv(Env):
     def step(self, action):
         action = np.clip(action, -1.0, 1.0)
         target_positions = (0.35 * action).tolist()
+        print("--"*70)
+        print("Moving the robot.")
+        print("--"*70)
 
         pb.setJointMotorControlArray(
             self.robot_id,
