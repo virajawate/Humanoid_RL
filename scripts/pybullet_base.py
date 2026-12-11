@@ -56,6 +56,12 @@ class PybulletHumanoid(ABC):
         pos, orn = self.client.getBasePositionAndOrientation(self.robot_id)
         return np.asarray(pos), np.asarray(orn)
 
+    def get_joint_position(self, joint: JointSelector = None) -> np.ndarray:
+        """Joint angle(s). `joint` is an index/name, a sequence, or None for all movable joints."""
+        indices = self._resolve_joints(joint)
+        states = self.client.getJointStates(self.robot_id, indices)
+        return np.array([s[0] for s in states])
+
     def get_joint_effort(self, joint: JointSelector = None) -> np.ndarray:
         """Applied joint torque(s). `joint` is an index/name, a sequence, or None for all movable joints."""
         indices = self._resolve_joints(joint)
