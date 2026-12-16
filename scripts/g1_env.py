@@ -1,6 +1,7 @@
 import os
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 import gymnasium as gym
 import numpy as np
@@ -28,27 +29,59 @@ class G1Humanoid():
         self.client.resetSimulation()
         self.client.setAdditionalSearchPath(G1_PKG)
         position = INIT_POSE[:3]
-        orientation = self.client.getQuaternionFromEuler(INIT_POSE[4:])
+        orientation = np.ndarray(self.client.getQuaternionFromEuler(INIT_POSE[4:]))
+
+        self._get_joint_limits()
+        self._load_robot(G1_URDF, position, orientation)
+        self.j_num = self.client.getNumJoints(self.robot_id)
+
+    def _get_joint_limits(self) -> None:
+        root = ET.parse(G1_URDF).getroot()
+        limits = root.findall("./joint/limit")
+        self.j_lower = np.array(
+            [float(limit.attrib["lower"]) for limit in limits],
+            dtype=np.float32,
+        )
+        self.j_upper = np.array(
+            [float(limit.attrib["upper"]) for limit in limits],
+            dtype=np.float32,
+        )
 
     def _load_robot(self, file_name:str, base_position:np.ndarray, base_orientation:np.ndarray) -> None:
-        self.robot_id = self.client.loadURDF(
-            file_name,
-            base_position,
-            base_orientation,
-            useFixedBase=False,
-            flags=pb.URDF_USE_INERTIA_FROM_FILE | pb.URDF_USE_SELF_COLLISION,
-        )
+        try:
+            self.robot_id = self.client.loadURDF(
+                file_name,
+                base_position,
+                base_orientation,
+                useFixedBase=False,
+                flags=pb.URDF_USE_INERTIA_FROM_FILE | pb.URDF_USE_SELF_COLLISION,
+            )
+            self.joint_indices = []
+            j_R, j_P = self.client.JOINT_REVOLUTE, self.client.JOINT_PRISMATIC
+            for j in range(self.client.getNumJoints(self.robot_id)):
+                joint_info = self.client.getJointInfo(self.robot_id, j)
+                joint_type = joint_info[2]
+                if joint_type in [j_R, j_P]:
+                    self.joint_indices.append(j)
+
+            self.j_num = len(self.joint_indices)
+        except Exception as ex:
+            print(ex)
 
     def reset(self) -> None:
         self.client.resetBasePositionAndOrientation(self.robot_id, INIT_POSE[:3], self.client.getQuaternionFromEuler(INIT_POSE[4:]))
-        # self.client.resetJointState(self.robot_id, j_id, j_pose, 0)
 
     def close(self) -> None:
         if self.client.isConnected():
             self.client.disconnected()
     
     def get_observation(self):
-        pass
+        joint_states, joint_velocity = self._get_joint_states()
+        CoM = self._get_CoM()
+        lin_vel, ang_vel = self._get_robot_velocity()
+
+        observation = np.concat(joint_states, lin_vel, ang_vel, CoM)
+        return observation
 
     def calculate_reward(self):
         pass
@@ -60,18 +93,53 @@ class G1Humanoid():
     def _set_joint_states(self):
         pass
 
-    def _get_joint_states(self) -> np.ndarray:
-        j_states = np.ndarray()
-        j_num = self.client.getNumJoints(self.robot_id)
-        for j in range(j_num):
-            j_states.append(self.client.getJointInfo(self.robot_id, j))
-        return j_states
+    def _get_joint_states(self) -> tuple:
+        """_summary_
+        Function for getting joint position and velocity
+
+        Returns: Tuple
+            np.ndarray: j_position
+            np.ndarray: j_velocity
+        """
+        j_states = self.client.getJointStates(self.robot_id, self.joint_indices)
+        j_position = np.array([state[0] for state in j_states])
+        j_velocity = np.array([state[1] for state in j_states])
+        # j_torques = np.array([state[2] for state in j_states])
+        # j_efforts = np.array([state[3] for state in j_states])
+        return (j_position, j_velocity)
 
     def _get_CoM(self):
-        pass
+        total_mass = 0.0
+        weighted_position = np.zeros(3)
+        base_pos, _ = self.client.getBasePositionAndOrientation(self.robot_id)
+        dynamics = self.client.getDynamicsInfo(self.robot_id, -1)
+        base_mass = dynamics[0]
+        total_mass += base_mass
+        weighted_position += base_mass * np.array(base_pos)
+        for link_idx in range(self.client.getNumJoints(self.robot_id)):
+            link_state = self.client.get_linkState(
+                self.robot_id,
+                link_idx,
+                computeLinkVelocity=0
+            )
+            com_position = np.array(link_state[0])
+            link_mass = self.client.getDynamicsInfo(self.robot_id, link_idx)[0]
+            total_mass += link_mass
+            weighted_position += link_mass * com_position
+
+        if total_mass <= 0:
+            raise ValueError("Robot total mass must be positive")
+        return weighted_position/total_mass
+
+    def _get_robot_velocity(self):
+        lin_vel, ang_vel = self.client.getBaseVelocity(self.robot_id)
+        return (np.asarray(lin_vel, dtype=np.float32), np.asarray(ang_vel, dtype=np.float32))
 
     def _set_joint_neutral(self):
         pass
+
+    def dim_check(self) -> bool:
+        assert self.j_upper.size() == self.j_lower.size() == self.j_num
 
 class G1HumanoidEnv(gym.Env):
     """
@@ -95,10 +163,11 @@ class G1HumanoidEnv(gym.Env):
         self.client.setTimeStep(1.0 / SIM_RATE)
         self.client.loadURDF("plane.urdf")
         self.robot = G1Humanoid(self.client)
+        assert self.robot.dim_check()
 
         self.action_vec = Box(
-            low=self.robot.lower_j,
-            high=self.robot.higher_j,
+            low=self.robot.j_lower,
+            high=self.robot.j_upper,
             shape=(self.robot.num_joints,),
             dtype=np.float32
         )
