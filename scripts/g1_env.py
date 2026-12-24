@@ -33,7 +33,8 @@ class G1Humanoid():
 
         self._get_joint_limits()
         self._load_robot(G1_URDF, position, orientation)
-        self.j_num = self.client.getNumJoints(self.robot_id)
+        initial_pose = np.zeros(self.j_num, dtype=np.float32)
+        self._set_joint_neutral(initial_pose)
 
     def _get_joint_limits(self) -> None:
         root = ET.parse(G1_URDF).getroot()
