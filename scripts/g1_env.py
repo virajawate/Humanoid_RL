@@ -135,8 +135,35 @@ class G1Humanoid():
         lin_vel, ang_vel = self.client.getBaseVelocity(self.robot_id)
         return (np.asarray(lin_vel, dtype=np.float32), np.asarray(ang_vel, dtype=np.float32))
 
-    def _set_joint_neutral(self):
-        pass
+    def _set_joint_neutral(self, joint_pose: np.ndarray | None = None) -> None:
+        """
+        Command every movable joint to a target pose.
+
+        Passing ``None`` commands the neutral pose (all joint angles zero).
+        """
+        target_positions = (
+            np.zeros(self.j_num, dtype=np.float32)
+            if joint_pose is None
+            else np.asarray(joint_pose, dtype=np.float32)
+        )
+        if target_positions.shape != (self.j_num,):
+            raise ValueError(
+                f"joint_pose must contain {self.j_num} positions, "
+                f"got shape {target_positions.shape}"
+            )
+        if not np.all(np.isfinite(target_positions)):
+            raise ValueError("joint_pose must contain only finite values")
+        if np.any(target_positions < self.j_lower) or np.any(
+            target_positions > self.j_upper
+        ):
+            raise ValueError("joint_pose is outside the robot's joint limits")
+
+        self.client.setJointMotorControlArray(
+            self.robot_id,
+            self.joint_indices,
+            pb.POSITION_CONTROL,
+            targetPositions=target_positions.tolist(),
+        )
 
     def dim_check(self) -> bool:
         assert self.j_upper.size() == self.j_lower.size() == self.j_num
