@@ -91,8 +91,27 @@ class G1Humanoid():
         robot_pose = self.client.getBasePositionAndOrientation(self.robot_id)
         return np.ndarray(robot_pose)
     
-    def _set_joint_states(self):
-        pass
+    def _set_joint_states(self, joint_pose: np.ndarray | None = None) -> None:
+        target_positions = np.asarray(target_positions, dtype=np.float32)
+
+        if target_positions.shape != (self.j_num,):
+            raise ValueError(
+                f"joint_pose must contain {self.j_num} positions, "
+                f"got shape {target_positions.shape}"
+            )
+        if not np.all(np.isfinite(target_positions)):
+            raise ValueError("joint_pose must contain only finite values")
+        if np.any(target_positions < self.j_lower) or np.any(
+            target_positions > self.j_upper
+        ):
+            raise ValueError("joint_pose is outside the robot's joint limits")
+
+        self.client.setJointMotorControlArray(
+            self.robot_id,
+            self.joint_indices,
+            pb.POSITION_CONTROL,
+            targetPositions=target_positions.tolist(),
+        )
 
     def _get_joint_states(self) -> tuple:
         """_summary_
@@ -110,6 +129,14 @@ class G1Humanoid():
         return (j_position, j_velocity)
 
     def _get_CoM(self):
+        """_summary_
+        The function for calculating center of gravity
+        Raises:
+            ValueError: When Mass is negative.
+
+        Returns:
+            float: Center of Gravity
+        """
         total_mass = 0.0
         weighted_position = np.zeros(3)
         base_pos, _ = self.client.getBasePositionAndOrientation(self.robot_id)
@@ -133,6 +160,11 @@ class G1Humanoid():
         return weighted_position/total_mass
 
     def _get_robot_velocity(self):
+        """_summary_
+        This function for robot base link velocity.
+        Returns:
+            ndarray: Array of velocity [Linear, Angular]
+        """
         lin_vel, ang_vel = self.client.getBaseVelocity(self.robot_id)
         return (np.asarray(lin_vel, dtype=np.float32), np.asarray(ang_vel, dtype=np.float32))
 
@@ -147,24 +179,7 @@ class G1Humanoid():
             if joint_pose is None
             else np.asarray(joint_pose, dtype=np.float32)
         )
-        if target_positions.shape != (self.j_num,):
-            raise ValueError(
-                f"joint_pose must contain {self.j_num} positions, "
-                f"got shape {target_positions.shape}"
-            )
-        if not np.all(np.isfinite(target_positions)):
-            raise ValueError("joint_pose must contain only finite values")
-        if np.any(target_positions < self.j_lower) or np.any(
-            target_positions > self.j_upper
-        ):
-            raise ValueError("joint_pose is outside the robot's joint limits")
-
-        self.client.setJointMotorControlArray(
-            self.robot_id,
-            self.joint_indices,
-            pb.POSITION_CONTROL,
-            targetPositions=target_positions.tolist(),
-        )
+        self._set_joint_states(target_positions)
 
     def dim_check(self) -> bool:
         assert self.j_upper.size() == self.j_lower.size() == self.j_num
