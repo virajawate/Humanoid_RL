@@ -26,10 +26,9 @@ class G1Humanoid():
     """
     def __init__(self, client:bc.BulletClient):
         self.client = client
-        self.client.resetSimulation()
         self.client.setAdditionalSearchPath(G1_PKG)
         position = INIT_POSE[:3]
-        orientation = np.ndarray(self.client.getQuaternionFromEuler(INIT_POSE[4:]))
+        orientation = self.client.getQuaternionFromEuler(INIT_POSE[3:])
 
         self._get_joint_limits()
         self._load_robot(G1_URDF, position, orientation)
@@ -83,12 +82,19 @@ class G1Humanoid():
         Returns:
             np.ndarray: states for the robot.
         """
-        joint_states, joint_velocity = self._get_joint_states()
-        CoM = self._get_CoM()
-        lin_vel, ang_vel = self._get_robot_velocity()
-
-        observation = np.concat(joint_states, lin_vel, ang_vel, CoM)
-        return observation
+        position, orientation = self.client.getBasePositionAndOrientation(self.robot_id)
+        roll, pitch, yaw = self.client.getEulerFromQuaternion(orientation)
+        joint_positions, joint_velocities = self._get_joint_states()
+        linear_velocity, angular_velocity = self._get_robot_velocity()
+        com_relative = self._get_CoM() - np.asarray(position)
+        return np.concatenate((
+            [position[2], roll, pitch, yaw],
+            linear_velocity,
+            angular_velocity,
+            com_relative,
+            joint_positions,
+            joint_velocities,
+        )).astype(np.float32)
 
     def calculate_reward(self) -> np.float32:
         pass
@@ -99,11 +105,18 @@ class G1Humanoid():
         Returns:
             np.ndarray: Robot Base Position 
         """
-        robot_pose = self.client.getBasePositionAndOrientation(self.robot_id)
-        return np.ndarray(robot_pose)
+        position, orientation = self.client.getBasePositionAndOrientation(self.robot_id)
+        return np.concatenate((
+            np.asarray(position, dtype=np.float32),
+            np.asarray(orientation, dtype=np.float32),
+        ))
     
     def _set_joint_states(self, joint_pose: np.ndarray | None = None) -> None:
-        target_positions = np.asarray(target_positions, dtype=np.float32)
+        target_positions = (
+            np.zeros(self.j_num, dtype=np.float32)
+            if joint_pose is None
+            else np.asarray(joint_pose, dtype=np.float32)
+        )
 
         if target_positions.shape != (self.j_num,):
             raise ValueError(
@@ -157,7 +170,7 @@ class G1Humanoid():
         total_mass += base_mass
         weighted_position += base_mass * np.array(base_pos)
         for link_idx in range(self.client.getNumJoints(self.robot_id)):
-            link_state = self.client.get_linkState(
+            link_state = self.client.getLinkState(
                 self.robot_id,
                 link_idx,
                 computeLinkVelocity=0
@@ -172,13 +185,12 @@ class G1Humanoid():
         return weighted_position/total_mass
 
     def _get_robot_velocity(self):
-        """_summary_
-        This function for robot base link velocity.
-        Returns:
-            ndarray: Array of velocity [Linear, Angular]
-        """
+        """Return base linear and angular velocity as separate 3-vectors."""
         lin_vel, ang_vel = self.client.getBaseVelocity(self.robot_id)
-        return np.concat(np.asarray(lin_vel, dtype=np.float32), np.asarray(ang_vel, dtype=np.float32))
+        return (
+            np.asarray(lin_vel, dtype=np.float32),
+            np.asarray(ang_vel, dtype=np.float32),
+        )
 
     def _set_joint_neutral(self, joint_pose: np.ndarray | None = None) -> None:
         """
@@ -194,23 +206,31 @@ class G1Humanoid():
         self._set_joint_states(target_positions)
 
     def dim_check(self) -> bool:
-        assert self.j_upper.size() == self.j_lower.size() == self.j_num
+        return self.j_upper.size == self.j_lower.size == self.j_num
 
 class G1HumanoidEnv(gym.Env):
     """
     HUMANOID ENV AGENT
     """
-    def __init__(self, position:np.array, render_mode:str="rgb_array"):
+    metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 60}
+
+    def __init__(self, position:np.ndarray | None=None, render_mode:str="rgb_array", max_episode_steps:int=500):
+        super().__init__()
+        self.position = INIT_POSE[:3] if position is None else np.asarray(position, dtype=np.float32)
+        if self.position.shape != (3,):
+            raise ValueError("position must contain x, y, and z")
+        self.max_episode_steps = max_episode_steps
+        self.action_repeat = max(1, round(SIM_RATE / 60.0))
+        self.step_count = 0
         if render_mode=="human":
             if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
-                self.connection_mode = pb.DIRECT
                 raise RuntimeError(
-                    "render_mode='human' opens the PyBullet GUI, which needs a display "
-                    "(DISPLAY is not set). Using render_mode=None to run headless."
+                    "render_mode='human' needs a display (DISPLAY is not set)."
                 )
             self.connection_mode = pb.GUI
         else:
             self.connection_mode = pb.DIRECT
+        self.render_mode = render_mode
         
         self.client = bc.BulletClient(connection_mode=self.connection_mode)
         self.client.setAdditionalSearchPath(pybullet_data.getDataPath())
@@ -220,30 +240,110 @@ class G1HumanoidEnv(gym.Env):
         self.robot = G1Humanoid(self.client)
         assert self.robot.dim_check()
 
-        self.action_vec = Box(
+        self.action_space = Box(
             low=self.robot.j_lower,
             high=self.robot.j_upper,
-            shape=(self.robot.num_joints,),
+            shape=(self.robot.j_num,),
             dtype=np.float32
         )
-        self.observation_vec = Box(
+        self.observation_space = Box(
             low=-np.inf,
             high=np.inf,
-            shape=(self.robot.obs_size,),
+            shape=(13 + 2 * self.robot.j_num,),
             dtype=np.float32
         )
 
-    def _get_obs(self):
-        pass
+    def _get_obs(self) -> np.ndarray:
+        return self.robot.get_observation()
 
-    def reset(self):
-        pass
+    def reset(self, *, seed:int | None=None, options:dict | None=None):
+        super().reset(seed=seed)
+        self.client.resetBasePositionAndOrientation(
+            self.robot.robot_id, self.position,
+            self.client.getQuaternionFromEuler(INIT_POSE[3:]),
+        )
+        self.client.resetBaseVelocity(self.robot.robot_id, [0, 0, 0], [0, 0, 0])
+        self.robot._set_joint_neutral()
+        for joint_id in self.robot.joint_indices:
+            self.client.resetJointState(self.robot.robot_id, joint_id, 0.0, 0.0)
+        self.step_count = 0
+        return self._get_obs(), {}
 
-    def reward(self):
-        pass
+    def reward(self) -> tuple[float, bool, dict]:
+        position, orientation = self.client.getBasePositionAndOrientation(self.robot.robot_id)
+        roll, pitch, _ = self.client.getEulerFromQuaternion(orientation)
+        linear_velocity, _ = self.client.getBaseVelocity(self.robot.robot_id)
+        fallen = position[2] < 0.45 or abs(roll) > 0.8 or abs(pitch) > 0.8
+        value = 1.0 - abs(0.5 - linear_velocity[0]) - 0.5 * (roll**2 + pitch**2)
+        if fallen:
+            value -= 5.0
+        info = {"forward_speed": float(linear_velocity[0]), "base_height": float(position[2])}
+        return float(value), bool(fallen), info
 
-    def step(self):
-        pass
+    def step(self, action:np.ndarray):
+        action = np.asarray(action, dtype=np.float32)
+        if not self.action_space.contains(action):
+            raise ValueError("action must match the joint action space and stay within joint limits")
+        self.robot._set_joint_states(action)
+        for _ in range(self.action_repeat):
+            self.client.stepSimulation()
+        self.step_count += 1
+        observation = self._get_obs()
+        reward, terminated, info = self.reward()
+        truncated = self.step_count >= self.max_episode_steps
+        return observation, reward, terminated, truncated, info
 
     def close(self):
-        pass
+        if self.client is not None and self.client.isConnected():
+            self.client.disconnect()
+        self.client = None
+
+def main():
+    env = G1HumanoidEnv(
+        render_mode="human",
+        max_episode_steps=500
+    )
+
+    try:
+        obs, info = env.reset()
+
+        print("=" * 50)
+        print("G1 HUMANOID ENVIRONMENT TEST")
+        print("=" * 50)
+        print(f"Observation shape : {obs.shape}")
+        print(f"Action shape      : {env.action_space.shape}")
+        print(f"Initial CoM       : {env.robot._get_CoM()}")
+        print(f"Initial position  : {env.robot._get_robot_position()}")
+
+        for step in range(500):
+            # Sample a random valid joint action
+            action = env.action_space.sample()
+
+            obs, reward, terminated, truncated, info = env.step(action)
+
+            if step % 50 == 0:
+                print(
+                    f"Step: {step:4d} | "
+                    f"Reward: {reward:8.3f} | "
+                    f"Observation: {obs.shape} | "
+                    f"Info: {info}"
+                )
+
+            if terminated or truncated:
+                print(
+                    f"Episode ended at step {step} | "
+                    f"Terminated: {terminated} | "
+                    f"Truncated: {truncated}"
+                )
+                break
+
+    except KeyboardInterrupt:
+        print("\nSimulation interrupted.")
+
+    finally:
+        env.close()
+        print("Environment closed.")
+
+
+if __name__ == "__main__":
+    main()
