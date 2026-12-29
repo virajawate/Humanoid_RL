@@ -76,7 +76,13 @@ class G1Humanoid():
         if self.client.isConnected():
             self.client.disconnected()
     
-    def get_observation(self):
+    def get_observation(self) -> np.ndarray:
+        """_summary_
+        Observation has JointStates, Robot's Velocity, COM
+
+        Returns:
+            np.ndarray: states for the robot.
+        """
         joint_states, joint_velocity = self._get_joint_states()
         CoM = self._get_CoM()
         lin_vel, ang_vel = self._get_robot_velocity()
@@ -84,10 +90,15 @@ class G1Humanoid():
         observation = np.concat(joint_states, lin_vel, ang_vel, CoM)
         return observation
 
-    def calculate_reward(self):
+    def calculate_reward(self) -> np.float32:
         pass
 
     def _get_robot_position(self) -> np.ndarray:
+        """_summary_
+        The Function gives Robot 6D pose
+        Returns:
+            np.ndarray: Robot Base Position 
+        """
         robot_pose = self.client.getBasePositionAndOrientation(self.robot_id)
         return np.ndarray(robot_pose)
     
@@ -128,14 +139,15 @@ class G1Humanoid():
         # j_efforts = np.array([state[3] for state in j_states])
         return (j_position, j_velocity)
 
-    def _get_CoM(self):
+    def _get_CoM(self) -> np.ndarray:
         """_summary_
         The function for calculating center of gravity
+        
         Raises:
             ValueError: When Mass is negative.
 
         Returns:
-            float: Center of Gravity
+            ndarray: Center of Gravity
         """
         total_mass = 0.0
         weighted_position = np.zeros(3)
@@ -166,7 +178,7 @@ class G1Humanoid():
             ndarray: Array of velocity [Linear, Angular]
         """
         lin_vel, ang_vel = self.client.getBaseVelocity(self.robot_id)
-        return (np.asarray(lin_vel, dtype=np.float32), np.asarray(ang_vel, dtype=np.float32))
+        return np.concat(np.asarray(lin_vel, dtype=np.float32), np.asarray(ang_vel, dtype=np.float32))
 
     def _set_joint_neutral(self, joint_pose: np.ndarray | None = None) -> None:
         """
